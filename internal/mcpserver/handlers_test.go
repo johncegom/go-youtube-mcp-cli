@@ -253,9 +253,14 @@ func TestDownloadTranscriptTimedHandler_InvalidOutputDir(t *testing.T) {
 // disconnecting both ends.
 func connectedClient(t *testing.T) *mcp.ClientSession {
 	t.Helper()
+	return connectedClientFor(t, NewServer("test"))
+}
+
+// connectedClientFor is connectedClient for any already-built server.
+func connectedClientFor(t *testing.T, server *mcp.Server) *mcp.ClientSession {
+	t.Helper()
 	ctx := context.Background()
 
-	server := NewServer("test")
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "v0"}, nil)
 
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
@@ -342,5 +347,73 @@ func TestWithLanguageNote(t *testing.T) {
 	want := note + "\n\n" + text
 	if got := withLanguageNote(note, text); got != want {
 		t.Errorf("withLanguageNote() = %q, want %q", got, want)
+	}
+}
+
+// Task 22: a valid video/playlist ID with a hostile language must be
+// rejected before any network or yt-dlp work. These run offline; if the
+// guard were missing the handler would reach ResolveLanguage/yt-dlp.
+func TestHandlers_RejectHostileLanguage(t *testing.T) {
+	const vid = "dQw4w9WgXcQ"
+	const pl = "PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf"
+	for _, lang := range []string{"all", ".*", "en,de", "--exec=x", "en\nx"} {
+		results := map[string]*mcp.CallToolResult{}
+		ctx := context.Background()
+		results["transcript"], _, _ = getTranscriptHandler(ctx, nil, urlLangInput{URL: vid, Language: lang})
+		results["timed"], _, _ = getTranscriptTimedHandler(ctx, nil, urlLangInput{URL: vid, Language: lang})
+		results["range"], _, _ = getTranscriptRangeHandler(ctx, nil, rangeInput{URL: vid, Language: lang})
+		results["brief"], _, _ = getVideoBriefHandler(ctx, nil, urlLangInput{URL: vid, Language: lang})
+		results["search"], _, _ = searchTranscriptHandler(ctx, nil, searchInput{URL: vid, Query: "x", Language: lang})
+		results["dltranscript"], _, _ = downloadTranscriptHandler(ctx, nil, downloadTranscriptInput{URL: vid, Language: lang})
+		results["playlist"], _, _ = searchPlaylistHandler(ctx, nil, playlistSearchInput{URL: pl, Query: "x", Language: lang})
+		for name, res := range results {
+			if res == nil || !res.IsError {
+				t.Errorf("%s with language %q: IsError false, want a rejection", name, lang)
+				continue
+			}
+			text := res.Content[0].(*mcp.TextContent).Text
+			if !strings.Contains(text, "Invalid language") {
+				t.Errorf("%s with language %q: text %q lacks 'Invalid language'", name, lang, text)
+			}
+			if strings.Contains(text, lang) {
+				t.Errorf("%s echoes hostile language", name)
+			}
+		}
+	}
+}
+
+// Task 22: the remote profile registers only the 12 tools with no
+// caller-directed file writes. The six file-writing/job tools are absent,
+// not merely disabled, so a remote client cannot even name them.
+func TestNewRemoteServer_ToolProfile(t *testing.T) {
+	cs := connectedClientFor(t, NewRemoteServer("test"))
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	got := map[string]bool{}
+	for _, tl := range res.Tools {
+		got[tl.Name] = true
+	}
+	if len(got) != 12 {
+		t.Errorf("remote tool count = %d, want 12 (tools: %v)", len(got), got)
+	}
+	for _, name := range []string{
+		"download_video", "download_audio", "get_download_status",
+		"list_downloads", "download_transcript", "download_transcript_timed",
+	} {
+		if got[name] {
+			t.Errorf("remote server registers file-writing/job tool %q", name)
+		}
+	}
+	for _, name := range []string{
+		"get_transcript", "get_transcript_timed", "get_transcript_timestamps",
+		"get_transcript_range", "get_metadata", "get_video_metadata", "get_chapters",
+		"get_video_brief", "search_transcript", "search_in_transcript",
+		"list_playlist", "search_playlist",
+	} {
+		if !got[name] {
+			t.Errorf("remote server is missing read-only tool %q", name)
+		}
 	}
 }

@@ -1131,3 +1131,22 @@ Task 20 (guarded orig-first, `docs/tasks/20-guarded-orig-first/TASK.md`, draft) 
 Human decision (2026-09-27): **option 1 — resolve from the `.4` audio-track id**, with this precedence for a video whose original language is known from it: uploaded subtitles in the original language first, else uploaded English, else the original-language auto track (the human, quoted: "if it has uploaded subtitles of their original language, use it first. If not, use the English"). The fix is tracked as **task 21** (`docs/tasks/21-original-language-resolution/TASK.md`, Definition of Done and Test Plan approved by the human 2026-09-27 after an Advise call). Status is `tracked`, not `fixed`: nothing is implemented yet.
 
 One point is **not** decided and is kept out of the fix: whether the "uploaded original-language first" precedence should also apply to videos *without* the dubbing structure (a behaviour change on videos not in this bug; task 21 keeps them on today's rules and the human decides separately). The reading that "the English" means the *uploaded* English track (not auto English, which is the machine-translated request that 429s) was put to the human with the draft and is accepted by the approval of task 21 as written.
+
+## BUG-014: `EnsureYtDlp` installs under the first caller's `ctx` inside a `sync.Once`, so one cancelled first request makes yt-dlp unavailable for the rest of the process
+
+- **Status:** open (found 2026-11-28 by an Advise call on task 22; decision pending)
+- **Reachability: yes, once a long-lived server takes concurrent requests** — real call path: any tool that shells out to yt-dlp → `EnsureYtDlp(ctx)` (`internal/core/ytdlp.go`). Over stdio, an MCP client cancelling its very first call can already trigger it; over the HTTP transport of task 22 (stateless mode: a client disconnect cancels the request context) it becomes a normal event.
+
+### Symptom
+If the first call's context is cancelled or times out while `installOnce.Do` is downloading yt-dlp (or ffmpeg), `installErr` is set and cached. Every later call returns `yt-dlp binary not found and auto-install failed: context canceled` until the process restarts.
+
+### Root cause
+`installOnce.Do` runs `ytdlp.Install(ctx, ...)` with the *caller's* `ctx`, and the `sync.Once` never retries, so a failure caused by that caller's cancellation is stored permanently.
+
+### Options
+1. Run the install with `context.WithoutCancel(ctx)` (plus its own generous timeout), so one caller's cancellation cannot poison it; callers still wait or give up on their own ctx.
+2. Replace `sync.Once` with a mutex plus "retry if the last attempt failed", so a failure is not permanent.
+3. Leave as-is and require yt-dlp/ffmpeg to be pre-installed on PATH for the server deployment (task 22's deploy recipe does this anyway). The code path stays for stdio users.
+
+### Decision
+Pending the human's decision. Task 22 does not depend on it (its deployment recipe pre-installs both binaries).

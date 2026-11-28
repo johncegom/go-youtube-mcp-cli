@@ -37,6 +37,11 @@ tasks:
           exit 1
         fi
 
+  vuln:
+    desc: Scan for reachable known vulnerabilities with govulncheck (matches CI)
+    cmds:
+      - go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
   check:
     desc: Run the full local toolchain (build, vet, test -race, fmt:check) like CI
     cmds:

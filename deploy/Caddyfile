@@ -1,0 +1,34 @@
+# Caddy terminates TLS (automatic Let's Encrypt certificate) and reverse-proxies
+# to youtube-mcp, which listens on loopback only. Replace mcp.example.com with
+# your DNS name; its A/AAAA record must point at this machine, ports 80 and 443
+# must be reachable.
+mcp.example.com {
+	# Access log = the request audit log (client IP, status, 401s). Caddy
+	# redacts the Authorization header here unless `log_credentials` is set;
+	# do NOT set it, and verify with a real request (docs/SECURITY.md).
+	log {
+		output file /var/log/caddy/youtube-mcp.access.log
+		format json
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Cache-Control "no-store"
+		-Server
+	}
+
+	# Only the MCP endpoint is proxied; everything else is a 404.
+	@mcp path /mcp /mcp/*
+	handle @mcp {
+		reverse_proxy 127.0.0.1:8080 {
+			# REQUIRED: youtube-mcp keeps the MCP SDK's DNS-rebinding
+			# protection on, which answers 403 to any request on a loopback
+			# listener whose Host header is not loopback.
+			header_up Host {upstream_hostport}
+		}
+	}
+	handle {
+		respond "not found" 404
+	}
+}

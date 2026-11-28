@@ -1,0 +1,44 @@
+# /etc/systemd/system/youtube-mcp.service
+#
+# Setup (as root):
+#   useradd --system --no-create-home --shell /usr/sbin/nologin youtube-mcp
+#   install -d -m 0750 -o root -g youtube-mcp /etc/youtube-mcp
+#   openssl rand -base64 48 | tr -d '\n' > /etc/youtube-mcp/token
+#   chown youtube-mcp:youtube-mcp /etc/youtube-mcp/token && chmod 600 /etc/youtube-mcp/token
+#   # yt-dlp AND ffmpeg must already be on PATH (see README "Hosting remotely")
+#   systemctl daemon-reload && systemctl enable --now youtube-mcp
+[Unit]
+Description=youtube-mcp (authenticated Streamable HTTP, loopback only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=youtube-mcp
+Group=youtube-mcp
+ExecStart=/usr/local/bin/youtube-mcp -http 127.0.0.1:8080
+Environment=MCP_AUTH_TOKEN_FILE=/etc/youtube-mcp/token
+# os.UserCacheDir() -> $XDG_CACHE_HOME; with ProtectHome there is no ~/.cache.
+# CacheDirectory creates /var/cache/youtube-mcp (errors.log) and
+# /var/cache/go-ytdlp (go-ytdlp's resolver cache) owned by the service user.
+Environment=XDG_CACHE_HOME=/var/cache
+CacheDirectory=youtube-mcp go-ytdlp
+Restart=on-failure
+RestartSec=2
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=1G
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target

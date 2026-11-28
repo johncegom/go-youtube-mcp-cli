@@ -255,22 +255,62 @@ Confirm it's registered and connects with `claude mcp list` (or
 `claude mcp get youtube` for detail on that one server). A session already
 running when you add it may not pick it up until you start a new one.
 
-### This server runs locally only
+### Hosting it remotely (authenticated HTTP)
 
-`youtube-mcp` only supports stdio. It always runs as a local process
-started by its client. It never opens a network port. This repo does not
-support running it as a shared server that many remote clients connect to
-over HTTP.
+By default `youtube-mcp` is a local stdio process. For use from several
+machines you can run it on a server with `-http`:
 
-Here is why: the tool assumes one user on one machine. It uses one shared
-cache for `yt-dlp`, one shared downloads folder, and one shared error log.
-To serve many remote users safely, the tool would need separate storage
-per user and a way to check who is allowed to connect. Neither exists yet.
+```sh
+MCP_AUTH_TOKEN_FILE=/etc/youtube-mcp/token youtube-mcp -http 127.0.0.1:8080
+```
 
-The MCP SDK this project uses
-(`github.com/modelcontextprotocol/go-sdk`) does support HTTP-based
-servers. A future task could add that support once these open questions
-are answered. See `docs/LEDGER.md` for details.
+What this mode does, and does not do:
+
+- It serves **12 tools** (transcripts, search, metadata, chapters, brief,
+  playlists). The six tools that write files on the host (`download_video`,
+  `download_audio`, `get_download_status`, `list_downloads`,
+  `download_transcript`, `download_transcript_timed`) are not registered, since
+  a remote client could never fetch those files. Use stdio locally for downloads.
+- A bearer token is **mandatory** (at least 43 characters; generate one with
+  `openssl rand -base64 48`). Give it as `MCP_AUTH_TOKEN_FILE` (preferred, file
+  mode 600) or `MCP_AUTH_TOKEN`, never as a flag.
+- It only listens on a loopback or private-network address (never `0.0.0.0` or
+  a public IP). TLS is **not** done by this program: put a reverse proxy in
+  front. Caddy: `deploy/Caddyfile` (it must send `header_up Host
+  {upstream_hostport}`). Traefik in Docker: `deploy/traefik-youtube-mcp.yml`,
+  with the server bound to the Docker bridge gateway IP (for example
+  `-http 10.0.1.1:18080`), because a container cannot reach the host's loopback;
+  the file's header lists the firewall rule it needs.
+- Claude.ai's remote connectors expect OAuth and will not work with a static
+  bearer token. Claude Code and other clients that accept a custom header do.
+
+On a VPS whose DNS name already points at it:
+
+1. Install `youtube-mcp` to `/usr/local/bin`, and **pre-install `yt-dlp` and
+   `ffmpeg` on `PATH`** (for example `apt install ffmpeg` plus the standalone
+   `yt-dlp` binary). Otherwise the first request downloads and runs them, and
+   a cancelled first request can leave them unavailable (BUG-014).
+2. Install `deploy/youtube-mcp.service` (the file's header lists the user,
+   token and directory setup), then `systemctl enable --now youtube-mcp`.
+3. Install Caddy and `deploy/Caddyfile` with your DNS name, then
+   `systemctl reload caddy`.
+4. Firewall: allow only SSH, 80 and 443 (`ufw allow 22,80,443/tcp`). Port 8080
+   must not be reachable from outside.
+5. Connect a client:
+
+   ```sh
+   claude mcp add --transport http youtube https://mcp.example.com/mcp \
+     --header "Authorization: Bearer <token>"
+   ```
+
+To ban clients that keep sending bad tokens, point fail2ban at Caddy's JSON
+access log (`/var/log/caddy/youtube-mcp.access.log`) with a filter matching
+`"status":401`. The app itself has no rate limiter: a 256-bit token cannot be
+guessed online, so the ban is about log noise and load, not a brute-force defence.
+
+Rotate the token by writing a new file and running
+`systemctl restart youtube-mcp`, then update clients. Threat model, controls
+and limits: [`docs/SECURITY.md`](docs/SECURITY.md).
 
 ## Credits
 

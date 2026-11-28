@@ -107,6 +107,16 @@ func invalidPlaylistURLResult(url string) *mcp.CallToolResult {
 		url), true)
 }
 
+// languageErrorResult returns a tool error when a caller-supplied language
+// fails core.ValidateLanguage, or nil when it is fine. The check runs before
+// any network/yt-dlp work; the rejected value is deliberately not echoed.
+func languageErrorResult(language string) *mcp.CallToolResult {
+	if err := core.ValidateLanguage(language); err != nil {
+		return textResult("Invalid language: "+err.Error(), true)
+	}
+	return nil
+}
+
 // ── Handlers ──────────────────────────────────────────────────────────────
 //
 // Out is always `any`: these tools return free-text content built by hand,
@@ -118,6 +128,9 @@ func getTranscriptHandler(ctx context.Context, _ *mcp.CallToolRequest, in urlLan
 	videoID := core.ExtractVideoID(in.URL)
 	if videoID == "" {
 		return invalidURLResult(in.URL), nil, nil
+	}
+	if res := languageErrorResult(in.Language); res != nil {
+		return res, nil, nil
 	}
 	lang := core.ResolveLanguage(ctx, videoID, in.Language)
 	text, err := core.GetTranscriptText(ctx, videoID, lang)
@@ -131,6 +144,9 @@ func getTranscriptTimedHandler(ctx context.Context, _ *mcp.CallToolRequest, in u
 	videoID := core.ExtractVideoID(in.URL)
 	if videoID == "" {
 		return invalidURLResult(in.URL), nil, nil
+	}
+	if res := languageErrorResult(in.Language); res != nil {
+		return res, nil, nil
 	}
 	lang := core.ResolveLanguage(ctx, videoID, in.Language)
 	text, err := core.GetTranscriptTimed(ctx, videoID, lang)
@@ -147,6 +163,9 @@ func getTranscriptRangeHandler(ctx context.Context, _ *mcp.CallToolRequest, in r
 	videoID := core.ExtractVideoID(in.URL)
 	if videoID == "" {
 		return invalidURLResult(in.URL), nil, nil
+	}
+	if res := languageErrorResult(in.Language); res != nil {
+		return res, nil, nil
 	}
 
 	var startSec, endSec *float64
@@ -313,6 +332,9 @@ func getVideoBriefHandler(ctx context.Context, _ *mcp.CallToolRequest, in urlLan
 	if videoID == "" {
 		return invalidURLResult(in.URL), nil, nil
 	}
+	if res := languageErrorResult(in.Language); res != nil {
+		return res, nil, nil
+	}
 	text, isErr := formatVideoBrief(videoID, core.FetchVideoBrief(ctx, videoID, in.Language))
 	return textResult(text, isErr), nil, nil
 }
@@ -336,6 +358,9 @@ func searchTranscriptHandler(ctx context.Context, _ *mcp.CallToolRequest, in sea
 	videoID := core.ExtractVideoID(in.URL)
 	if videoID == "" {
 		return invalidURLResult(in.URL), nil, nil
+	}
+	if res := languageErrorResult(in.Language); res != nil {
+		return res, nil, nil
 	}
 	if strings.TrimSpace(in.Query) == "" {
 		return textResult("Please provide a non-empty search query.", true), nil, nil
@@ -421,6 +446,9 @@ func downloadTranscript(ctx context.Context, in downloadTranscriptInput, withTim
 	if videoID == "" {
 		return invalidURLResult(in.URL), nil, nil
 	}
+	if res := languageErrorResult(in.Language); res != nil {
+		return res, nil, nil
+	}
 	outputDir := core.ResolveOutputDir(in.OutputDir)
 	if outputDir == "" {
 		return textResult("Invalid outputDir: must be within the home or temp directory.", true), nil, nil
@@ -474,6 +502,9 @@ func searchPlaylistHandler(ctx context.Context, _ *mcp.CallToolRequest, in playl
 	if playlistID == "" {
 		return invalidPlaylistURLResult(in.URL), nil, nil
 	}
+	if res := languageErrorResult(in.Language); res != nil {
+		return res, nil, nil
+	}
 	if strings.TrimSpace(in.Query) == "" {
 		return textResult("Please provide a non-empty search query.", true), nil, nil
 	}
@@ -490,6 +521,23 @@ func searchPlaylistHandler(ctx context.Context, _ *mcp.CallToolRequest, in playl
 // registered (including the 3 alias pairs, which point at the same
 // handler function as their canonical tool).
 func NewServer(version string) *mcp.Server {
+	return newServer(version, true)
+}
+
+// NewRemoteServer builds the server for the authenticated HTTP transport
+// (task 22): the 12 tools with no caller-directed file writes. The six
+// tools that write files on the host or report on such jobs
+// (download_video, download_audio, get_download_status, list_downloads,
+// download_transcript, download_transcript_timed) are not registered — a
+// remote client could never fetch the files they produce, and leaving them
+// out closes DECISION-011's shared-filesystem blocker. This is "no
+// caller-directed writes", not "no writes": fetches still use a temp dir,
+// errors.log, and the first-call yt-dlp/ffmpeg auto-install.
+func NewRemoteServer(version string) *mcp.Server {
+	return newServer(version, false)
+}
+
+func newServer(version string, includeLocalFS bool) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "youtube-mcp-cli", Version: version}, nil)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -542,35 +590,37 @@ func NewServer(version string) *mcp.Server {
 		Description: "Searches for a keyword or phrase in the transcript, matching across segment boundaries. Returns each match's surrounding context (± 'context' seconds, default 15; pass 0 for matched segments only) as timed-line blocks separated by '---', with the total distinct match count. (Alias for search_transcript)",
 	}, searchTranscriptHandler)
 
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "download_video",
-		Description: "Starts a background download of a YouTube video (video+audio) to the local filesystem and returns a job ID; use get_download_status to check completion and the final file path.",
-	}, downloadVideoHandler)
+	if includeLocalFS {
+		mcp.AddTool(server, &mcp.Tool{
+			Name:        "download_video",
+			Description: "Starts a background download of a YouTube video (video+audio) to the local filesystem and returns a job ID; use get_download_status to check completion and the final file path.",
+		}, downloadVideoHandler)
 
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "download_audio",
-		Description: "Starts a background download of audio from a YouTube video and returns a job ID; use get_download_status to check completion and the final file path.",
-	}, downloadAudioHandler)
+		mcp.AddTool(server, &mcp.Tool{
+			Name:        "download_audio",
+			Description: "Starts a background download of audio from a YouTube video and returns a job ID; use get_download_status to check completion and the final file path.",
+		}, downloadAudioHandler)
 
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "get_download_status",
-		Description: "Checks the status of a background download started by download_video or download_audio: running, done (with the actual final file path), or failed (with the captured error).",
-	}, getDownloadStatusHandler)
+		mcp.AddTool(server, &mcp.Tool{
+			Name:        "get_download_status",
+			Description: "Checks the status of a background download started by download_video or download_audio: running, done (with the actual final file path), or failed (with the captured error).",
+		}, getDownloadStatusHandler)
 
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "list_downloads",
-		Description: "Lists all download jobs known to this server process (ID, kind, video, state).",
-	}, listDownloadsHandler)
+		mcp.AddTool(server, &mcp.Tool{
+			Name:        "list_downloads",
+			Description: "Lists all download jobs known to this server process (ID, kind, video, state).",
+		}, listDownloadsHandler)
 
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "download_transcript",
-		Description: "Downloads the transcript of a YouTube video as a markdown file (.md). Returns the file path.",
-	}, downloadTranscriptHandler)
+		mcp.AddTool(server, &mcp.Tool{
+			Name:        "download_transcript",
+			Description: "Downloads the transcript of a YouTube video as a markdown file (.md). Returns the file path.",
+		}, downloadTranscriptHandler)
 
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "download_transcript_timed",
-		Description: "Downloads the transcript of a YouTube video as a markdown file (.md) with timestamps. Returns the file path.",
-	}, downloadTranscriptTimedHandler)
+		mcp.AddTool(server, &mcp.Tool{
+			Name:        "download_transcript_timed",
+			Description: "Downloads the transcript of a YouTube video as a markdown file (.md) with timestamps. Returns the file path.",
+		}, downloadTranscriptTimedHandler)
+	}
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "list_playlist",

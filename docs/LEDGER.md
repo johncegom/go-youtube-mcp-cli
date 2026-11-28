@@ -53,6 +53,7 @@ this index) before pausing.
 | 19 | Apply spoken-language resolution to `download_transcript*` and `get_video_brief` (`search_playlist` intentionally left on `en`; closes most of DECISION-022's scope cut) | [x] done | [docs/tasks/19-language-resolution-remaining-tools/TASK.md](tasks/19-language-resolution-remaining-tools/TASK.md) |
 | 20 | Guarded, peek-only orig-first transcript fetch (BUG-012 follow-up; land task 21 first) | [x] done 2026-09-27 (PR #42 merged, Grade run) | [docs/tasks/20-guarded-orig-first/TASK.md](tasks/20-guarded-orig-first/TASK.md) |
 | 21 | Resolve the default language from the video's original language — the `.4` audio-track id (BUG-013 fix; land before task 20) | [x] done 2026-09-27 (PR #38 merged, Grade passed) | [docs/tasks/21-original-language-resolution/TASK.md](tasks/21-original-language-resolution/TASK.md) |
+| 22 | Authenticated, loopback-only Streamable-HTTP transport (`youtube-mcp -http`) with a no-file-writes 12-tool profile, for remote use behind Caddy (supersedes DECISION-011) | [~] implemented on `feat/task-22-http-transport`; open: CI `-race` and live VPS smoke 22.12 | [docs/tasks/22-http-transport/TASK.md](tasks/22-http-transport/TASK.md) |
 
 ## Current status
 
@@ -75,8 +76,7 @@ task-10-introduced) CRLF/gofmt working-tree issue on 3 files, previously
 flagged in task 10's `TASK.md`
 10.6, has since been fixed on the `task-10-packaging` branch.
 
-**Deliberately deferred out of task 10, and not yet scoped as a future
-task:** an HTTP/SSE-based MCP transport for genuinely hosted/remote,
+**Superseded by task 22 (2026-11-28, DECISION-023) — was: deliberately deferred out of task 10:** an HTTP/SSE-based MCP transport for genuinely hosted/remote,
 multi-client use (the SDK already supports it; the blocker is unaddressed
 design questions — shared download directory, per-session isolation, auth
 — not a missing library feature, see DECISION-011). Revisit if/when
@@ -225,6 +225,10 @@ promoted to a task gets a row in the table above and a `TASK.md`.
 1. Read this index first (not the individual task files, unless you need one).
 2. Run `go build ./... && go vet ./... && go test ./...` to confirm the current state still holds.
 3. Skim `docs/RETRO.md` for any still-relevant advice before starting new work.
+3a. **Task 22 (remote HTTP mode) is implemented on `feat/task-22-http-transport`
+   but not merged.** Open: CI `-race` must be green (22.10), and the human runs
+   the live VPS smoke test (22.12). BUG-014 (`EnsureYtDlp` first-request ctx) is
+   open, awaiting a human decision. Details: `docs/tasks/22-http-transport/TASK.md`.
 4. **Phase 2 (tasks 11-15), task 16 (observability logging), task 17
    (`get_video_brief`) and task 18 (default language resolved from
    `captionTracks`, DECISION-022) and task 19 (same resolution for the

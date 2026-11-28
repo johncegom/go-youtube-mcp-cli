@@ -1,0 +1,37 @@
+# Traefik dynamic-configuration file (file provider, watch=true).
+# Copy to Traefik's dynamic directory (the one mounted at /traefik/dynamic/
+# inside the container), replacing the hostname. Traefik loads it automatically.
+#
+# Prerequisites:
+#  - youtube-mcp runs with  -http <docker-bridge-gateway-IP>:18080  (here 10.0.1.1,
+#    the host-side address of Traefik's Docker network). A container cannot reach
+#    the host's 127.0.0.1, which is why a private bridge IP is allowed.
+#  - the host firewall lets that bridge reach the port:
+#      ufw allow from 10.0.1.0/24 to 10.0.1.1 port 18080 proto tcp
+#  - DNS: mcp.example.com -> the server's public IP (Cloudflare: "DNS only"
+#    grey cloud, so the Let's Encrypt HTTP challenge reaches Traefik).
+http:
+  routers:
+    youtube-mcp:
+      rule: "Host(`mcp.example.com`) && PathPrefix(`/mcp`)"
+      entryPoints:
+        - https
+      service: youtube-mcp
+      middlewares:
+        - youtube-mcp-headers
+      tls:
+        certResolver: letsencrypt
+
+  middlewares:
+    youtube-mcp-headers:
+      headers:
+        stsSeconds: 31536000
+        contentTypeNosniff: true
+        customResponseHeaders:
+          Cache-Control: "no-store"
+
+  services:
+    youtube-mcp:
+      loadBalancer:
+        servers:
+          - url: "http://10.0.1.1:18080"
